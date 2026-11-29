@@ -6,7 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "NODE_OPTIONS=--max-old-space-size=1024 tsc --noEmit"
+    "typecheck": "NODE_OPTIONS=--max-old-space-size=1024 tsc --noEmit",
+    "backend": "backend/.venv/bin/uvicorn --factory app.main:create_app --app-dir backend --host 127.0.0.1 --port 8000",
+    "backend:dev": "backend/.venv/bin/uvicorn --factory app.main:create_app --app-dir backend --host 127.0.0.1 --port 8000 --reload",
+    "backend:test": "cd backend && .venv/bin/pytest",
+    "backend:migrate": "cd backend && .venv/bin/alembic upgrade head"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
@@ -55,6 +59,7 @@
     "react-hook-form": "^7.66.1",
     "react-resizable-panels": "^4",
     "recharts": "3.8.0",
+    "server-only": "^0.0.1",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.4.0",
     "tailwindcss-animate": "^1.0.7",

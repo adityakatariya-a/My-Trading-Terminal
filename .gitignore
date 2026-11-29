@@ -62,6 +62,14 @@ next-env.d.ts
 prisma/*.db
 prisma/*.db-journal
 *.sqlite
+
+# python analysis engine
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
 *.sqlite3
 
 # IDE - VSCode
