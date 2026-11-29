@@ -42,6 +42,19 @@ from app.schemas.market import (
     TickerQuote,
     Watchlist,
 )
+from app.schemas.market_engine import (
+    ConnectionHealthRead,
+    MarketOverviewRead,
+    MarketPairRead,
+    MarketPairsRead,
+    MarketQuoteRead,
+    MarketStatusRead,
+    ProviderStatusRead,
+    ReferenceCoinRead,
+    ReferenceListRead,
+    StreamTickRead,
+    UnavailableQuote,
+)
 from app.schemas.paper import (
     JournalCreate,
     JournalRead,
@@ -111,6 +124,18 @@ __all__ = [
     "PaperTradeRead",
     "JournalCreate",
     "JournalRead",
+    # market engine
+    "MarketQuoteRead",
+    "MarketOverviewRead",
+    "UnavailableQuote",
+    "MarketStatusRead",
+    "ConnectionHealthRead",
+    "ProviderStatusRead",
+    "MarketPairRead",
+    "MarketPairsRead",
+    "ReferenceCoinRead",
+    "ReferenceListRead",
+    "StreamTickRead",
     # analytics
     "AnalyticsRead",
     "PeriodSummary",

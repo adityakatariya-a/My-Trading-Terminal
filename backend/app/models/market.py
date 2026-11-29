@@ -110,3 +110,33 @@ class DataQualityEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class MarketReference(Base):
+    """Aggregator reference metadata (CoinGecko).
+
+    This is discovery/context data only. Its prices are aggregated and always
+    tagged ``delayed``; it is never used as a tradable quote.
+    """
+
+    __tablename__ = "market_reference"
+    __table_args__ = (
+        UniqueConstraint("coingecko_id", name="uq_market_reference_coin"),
+        Index("ix_market_reference_symbol", "symbol"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    coingecko_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(24, 10), nullable=True)
+    market_cap_usd: Mapped[Decimal | None] = mapped_column(Numeric(30, 2), nullable=True)
+    market_cap_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    change_24h_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    volume_24h_usd: Mapped[Decimal | None] = mapped_column(Numeric(30, 2), nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    data_status: Mapped[str] = mapped_column(String(16), nullable=False, default="delayed")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

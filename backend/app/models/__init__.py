@@ -19,6 +19,7 @@ from app.models.market import (
     CacheEntry,
     DataQualityEvent,
     MarketCandle,
+    MarketReference,
     ProviderHealth,
 )
 from app.models.system import ApiConnection, Notification
@@ -29,6 +30,7 @@ __all__ = [
     "Base",
     # market data
     "MarketCandle",
+    "MarketReference",
     "CacheEntry",
     "ProviderHealth",
     "DataQualityEvent",

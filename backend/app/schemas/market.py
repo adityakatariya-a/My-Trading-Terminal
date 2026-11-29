@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 TIMEFRAMES: dict[str, int] = {
     "1m": 60,
+    "3m": 180,
     "5m": 300,
     "15m": 900,
     "1h": 3600,
@@ -96,6 +97,7 @@ class TickerQuote(BaseModel):
     volume_24h: float | None = None
     spread: float
     spread_bps: float
+    change_24h_pct: float | None = None
     warnings: list[str] = Field(default_factory=list)
 
     @field_validator("fetched_at")

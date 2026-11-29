@@ -6,8 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-TIMEFRAME_VALUES = ("1m", "5m", "15m", "1h", "1d")
-Timeframe = Literal["1m", "5m", "15m", "1h", "1d"]
+TIMEFRAME_VALUES = ("1m", "3m", "5m", "15m", "1h", "1d")
+Timeframe = Literal["1m", "3m", "5m", "15m", "1h", "1d"]
 Decision = Literal["long_setup", "short_setup", "no_trade"]
 
 

@@ -20,15 +20,23 @@ from app.api.routes import (
     paper,
     risk,
     signals,
+    stream,
 )
 from app.config import APP_VERSION, Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.errors import EngineError
-from app.providers import CoinbaseProvider, KrakenProvider
+from app.providers import (
+    BinanceProvider,
+    CoinbaseProvider,
+    CoinGeckoProvider,
+    KrakenProvider,
+)
 from app.services.background import metrics_refresh_loop
 from app.services.bootstrap import ensure_seed_data
 from app.services.market_data import MarketDataService
+from app.services.market_engine import MarketEngineService
 from app.services.redis_cache import build_cache
+from app.services.streaming import StreamManager
 
 logger = logging.getLogger(__name__)
 
@@ -43,23 +51,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = build_engine(resolved)
         session_factory = build_session_factory(engine)
+        # Binance is primary (native 3m candles, best liquidity). Coinbase and
+        # Kraken remain as automatic failover adapters.
         providers = [
+            BinanceProvider(timeout=resolved.market_http_timeout_seconds),
             CoinbaseProvider(timeout=resolved.market_http_timeout_seconds),
             KrakenProvider(timeout=resolved.market_http_timeout_seconds),
         ]
+        coingecko = CoinGeckoProvider(api_key=resolved.coingecko_api_key)
+        cache = build_cache(resolved, session_factory)
         service = MarketDataService(
             providers=providers,
-            cache=build_cache(resolved, session_factory),
+            cache=cache,
             settings=resolved,
             session_factory=session_factory,
+        )
+
+        stream_manager = StreamManager(
+            settings=resolved,
+            providers=providers,
+            cache=cache,
+        )
+        market_engine = MarketEngineService(
+            settings=resolved,
+            providers=providers,
+            market_service=service,
+            cache=cache,
+            session_factory=session_factory,
+            coingecko=coingecko,
+            stream=stream_manager,
         )
 
         app.state.settings = resolved
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.market_service = service
+        app.state.market_engine = market_engine
+        app.state.stream = stream_manager
+        app.state.coingecko = coingecko
 
         await ensure_seed_data(session_factory)
+
+        if resolved.enable_streaming:
+            stream_manager.start()
 
         background: asyncio.Task | None = None
         if resolved.enable_background_tasks:
@@ -81,8 +115,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await background
                 except (asyncio.CancelledError, Exception):
                     pass
+            await stream_manager.stop()
             for provider in providers:
                 await provider.aclose()
+            await coingecko.aclose()
             await engine.dispose()
 
     app = FastAPI(
@@ -141,6 +177,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(risk.router, prefix=api_prefix)
     app.include_router(paper.router, prefix=api_prefix)
     app.include_router(analytics.router, prefix=api_prefix)
+    app.include_router(stream.router)
 
     @app.get("/healthz", include_in_schema=False)
     async def root_healthz() -> dict[str, str]:

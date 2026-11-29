@@ -237,3 +237,196 @@ def higher_highs_lows(bars: Sequence[Bar], window: int = 10) -> str:
     if second_high < first_high and second_low < first_low:
         return "bearish"
     return "neutral"
+
+
+# --- Phase 5 indicators -----------------------------------------------------
+#
+# All of the functions below are strictly causal: the value at index ``i`` is a
+# function of inputs ``0..i`` only. That is what guarantees the strategies that
+# consume them cannot see future candles.
+
+
+def _sma_with_gaps(
+    values: Sequence[float | None], period: int
+) -> list[float | None]:
+    """SMA over a series that itself contains ``None`` warm-up gaps.
+
+    The average is taken over the last ``period`` *defined* values, and the
+    result is placed at the position of the current value. ``None`` is returned
+    until ``period`` defined values are available.
+    """
+    if period <= 0:
+        raise ValueError("period must be positive")
+    out: list[float | None] = [None] * len(values)
+    window: list[float] = []
+    for index, value in enumerate(values):
+        if value is None:
+            continue
+        window.append(float(value))
+        if len(window) > period:
+            window.pop(0)
+        if len(window) == period:
+            out[index] = sum(window) / period
+    return out
+
+
+def ema_series(values: Sequence[float], period: int) -> list[float | None]:
+    """Alias of :func:`ema`, kept for symmetry with the Phase 5 indicator set."""
+    return ema(values, period)
+
+
+def stochastic_rsi(
+    values: Sequence[float],
+    period: int = 14,
+    k: int = 3,
+    d: int = 3,
+) -> tuple[list[float | None], list[float | None]]:
+    """Stochastic RSI (%K smoothed, %D = SMA of %K).
+
+    %K measures where RSI sits inside its own ``period``-bar range. It is
+    bounded 0..100 and returns ``None`` during warm-up. A flat RSI range is
+    treated as neutral (50) rather than dividing by zero.
+    """
+    if period <= 0 or k <= 0 or d <= 0:
+        raise ValueError("periods must be positive")
+    rsi_series = rsi(values, period)
+    raw_k: list[float | None] = [None] * len(rsi_series)
+    for index in range(len(rsi_series)):
+        if rsi_series[index] is None:
+            continue
+        window = [
+            value
+            for value in rsi_series[index - period + 1 : index + 1]
+            if value is not None
+        ]
+        if len(window) < period:
+            continue
+        low, high = min(window), max(window)
+        if high == low:
+            raw_k[index] = 50.0
+        else:
+            raw_k[index] = (rsi_series[index] - low) / (high - low) * 100
+    k_line = _sma_with_gaps(raw_k, k)
+    d_line = _sma_with_gaps(k_line, d)
+    return k_line, d_line
+
+
+def adx(
+    bars: Sequence[Bar], period: int = 14
+) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    """Wilder's Average Directional Index with +DI and -DI.
+
+    Returns ``(adx, plus_di, minus_di)`` aligned to the input. ADX > 25 is a
+    trending market, < 20 is choppy — the strategies use it only as a filter,
+    never as a standalone signal.
+    """
+    if period <= 0:
+        raise ValueError("period must be positive")
+    length = len(bars)
+    adx_out: list[float | None] = [None] * length
+    plus_di_out: list[float | None] = [None] * length
+    minus_di_out: list[float | None] = [None] * length
+    if length <= period:
+        return adx_out, plus_di_out, minus_di_out
+
+    ranges = true_range(bars)
+    plus_dm = [0.0] * length
+    minus_dm = [0.0] * length
+    for index in range(1, length):
+        up = bars[index].high - bars[index - 1].high
+        down = bars[index - 1].low - bars[index].low
+        plus_dm[index] = up if (up > down and up > 0) else 0.0
+        minus_dm[index] = down if (down > up and down > 0) else 0.0
+
+    smoothed_tr = sum(ranges[1 : period + 1])
+    smoothed_plus = sum(plus_dm[1 : period + 1])
+    smoothed_minus = sum(minus_dm[1 : period + 1])
+
+    def _di(smoothed_up: float, smoothed_down: float) -> tuple[float, float]:
+        if smoothed_tr <= 0:
+            return 0.0, 0.0
+        return (
+            100 * smoothed_up / smoothed_tr,
+            100 * smoothed_down / smoothed_tr,
+        )
+
+    plus, minus = _di(smoothed_plus, smoothed_minus)
+    plus_di_out[period] = plus
+    minus_di_out[period] = minus
+    dx_values: list[float] = []
+    total = plus + minus
+    dx_values.append(100 * abs(plus - minus) / total if total > 0 else 0.0)
+
+    for index in range(period + 1, length):
+        smoothed_tr = smoothed_tr - smoothed_tr / period + ranges[index]
+        smoothed_plus = smoothed_plus - smoothed_plus / period + plus_dm[index]
+        smoothed_minus = smoothed_minus - smoothed_minus / period + minus_dm[index]
+        plus, minus = _di(smoothed_plus, smoothed_minus)
+        plus_di_out[index] = plus
+        minus_di_out[index] = minus
+        total = plus + minus
+        dx_values.append(100 * abs(plus - minus) / total if total > 0 else 0.0)
+
+    if len(dx_values) < period:
+        return adx_out, plus_di_out, minus_di_out
+    previous_adx = sum(dx_values[:period]) / period
+    adx_index = period * 2
+    if adx_index < length:
+        adx_out[adx_index] = previous_adx
+    for offset in range(period, len(dx_values)):
+        previous_adx = (previous_adx * (period - 1) + dx_values[offset]) / period
+        target = period + 1 + offset
+        if target < length:
+            adx_out[target] = previous_adx
+    return adx_out, plus_di_out, minus_di_out
+
+
+def volume_sma(volumes: Sequence[float], period: int = 20) -> list[float | None]:
+    """Simple moving average of volume, used as the volume baseline."""
+    return sma(volumes, period)
+
+
+def vwap(bars: Sequence[Bar], period: int | None = None) -> list[float | None]:
+    """Volume-weighted average price.
+
+    ``period=None`` anchors VWAP at the first bar of the supplied series (pass
+    one session's bars to get a session VWAP). A positive ``period`` yields a
+    rolling VWAP. Warm-up entries are ``None`` when a rolling window is used.
+    """
+    if period is not None and period <= 0:
+        raise ValueError("period must be positive")
+    out: list[float | None] = []
+    cumulative_pv = 0.0
+    cumulative_volume = 0.0
+    window: list[tuple[float, float]] = []
+    for bar in bars:
+        typical = (bar.high + bar.low + bar.close) / 3
+        pv = typical * bar.volume
+        if period is None:
+            cumulative_pv += pv
+            cumulative_volume += bar.volume
+            out.append(cumulative_pv / cumulative_volume if cumulative_volume > 0 else None)
+            continue
+        window.append((pv, bar.volume))
+        if len(window) > period:
+            window.pop(0)
+        if len(window) < period:
+            out.append(None)
+            continue
+        total_pv = sum(item[0] for item in window)
+        total_volume = sum(item[1] for item in window)
+        out.append(total_pv / total_volume if total_volume > 0 else None)
+    return out
+
+
+def atr_percent(bars: Sequence[Bar], period: int = 14) -> list[float | None]:
+    """ATR expressed as a percentage of the close — the volatility filter input."""
+    atr_series = atr(bars, period)
+    out: list[float | None] = []
+    for value, bar in zip(atr_series, bars, strict=True):
+        if value is None or bar.close <= 0:
+            out.append(None)
+        else:
+            out.append(value / bar.close * 100)
+    return out
+

@@ -771,3 +771,82 @@ docs/                  PRD, ARCHITECTURE, API
    simulation.
 6. Shorts are paper-only with no borrow/margin modelling.
 7. Redis/Docker are production-only; dev parity is behavioural, not infrastructural.
+
+---
+
+## 21. Phase 5 — technical analysis and scalping strategy engine
+
+A deterministic, dependency-free Python layer that turns verified OHLCV bars into
+screened scalping setups. It lives beside the Phase 3 engine (`app/analysis/`)
+and shares its `Bar` primitive; nothing in this layer performs I/O, uses the LLM,
+or sees future candles.
+
+### 21.1 Modules
+
+| Module | Responsibility |
+| --- | --- |
+| `analysis/indicators.py` | EMA 9/20/21/50, RSI 14, MACD, VWAP (cumulative + rolling), ATR 14 / ATR%, Bollinger, ADX with ±DI, volume MA, Stochastic RSI. All causal, `None` during warm-up. |
+| `analysis/structure.py` | Confirmed swing highs/lows, HH/HL/LH/LL, support/resistance clusters, BOS, CHoCH, consolidation, breakout, retest, liquidity sweep, candlestick patterns. |
+| `analysis/setup_scoring.py` | Fixed 0–100 weighted screen (see 21.4). |
+| `analysis/strategies.py` | Strategy A (EMA + VWAP trend), B (breakout + retest), C (S/R reversal), hard pre-filters, structured output. |
+| `analysis/mtf.py` | Multi-timeframe alignment across 1h/15m/5m/3m/1m. |
+
+### 21.2 No-look-ahead guarantee
+
+A swing pivot at index `i` is only reported once `right` bars have printed after
+it. Every indicator is a function of inputs `0..i` only. Tests assert *prefix
+invariance*: the value at bar `t` computed on the full series equals the value
+computed on `bars[:t+1]`, and the swing set on a prefix equals the subset of the
+full swing set confirmed by `t`. Appending future bars cannot change a past
+decision.
+
+### 21.3 Strategy definitions
+
+* **A — EMA + VWAP trend following.** Requires a stacked EMA 9/21/50 trend,
+  EMA separation ≥ 0.1 ATR, price on the correct side of VWAP, MACD histogram
+  aligned, relative volume ≥ 1.0×, and a pullback into the EMA 21 zone. Stop is
+  the farther of the last swing and EMA 50, buffered 0.25 ATR.
+* **B — Breakout and retest.** Measures a tight range (≤ 2.5 ATR wide) on the
+  bars *before* the breakout bar, requires a confirmed close outside the range
+  and a retest that holds within 0.5 ATR. Stop is 0.5 ATR beyond the broken
+  level. Signals only after the retest — otherwise `AWAITING_RETEST`.
+* **C — Support/resistance reversal.** Requires a confirmed level with ≥ 2
+  touches, a rejection candle at it, RSI turning with the reversal, and a stop
+  within 2 ATR of entry (else `STOP_TOO_WIDE`, because it is no longer a scalp).
+
+Every strategy returns `signal` or `no_trade` with explicit reason codes. There
+is no code path that emits a trade without a stop on the correct side.
+
+### 21.4 Scoring (screening only, not win probability)
+
+| Component | Max |
+| --- | --- |
+| Trend alignment | 20 |
+| Market structure | 20 |
+| Entry confirmation | 20 |
+| Volume | 15 |
+| Momentum | 10 |
+| Risk-to-reward | 15 |
+| **Total** | **100** |
+
+### 21.5 Hard filters
+
+Applied before any strategy runs: insufficient bars, spread above the cap,
+volatility outside the ATR% band, and average dollar volume below the liquidity
+floor. A failure blocks all three strategies with the same reasons — the engine
+never silently drops a candidate.
+
+### 21.6 Multi-timeframe gating
+
+1h is context, 15m is bias, 5m forms the setup, 3m and 1m confirm entry. 1h and
+15m must agree; alignment is weighted (30/25/20/15/10) and must clear the
+configured minimum. Missing timeframes produce `MISSING_TIMEFRAME` rather than
+invented context.
+
+### 21.7 Validation
+
+* 46 Phase 5 unit tests cover indicators, structure, scoring, strategies, MTF and
+  walk-forward integrity (150 backend tests total).
+* A live walk-forward replay over 600 real 5m BTCUSDT candles produced 19 signals
+  across 543 evaluations (3.5%) with all stop/target/score invariants holding —
+  the engine does not force trades.

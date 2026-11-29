@@ -80,6 +80,15 @@ class Settings(BaseSettings):
     taker_fee_bps: float = Field(default=60.0, ge=0)
     slippage_bps: float = Field(default=2.0, ge=0)
 
+    # --- Phase 4: market data engine ---------------------------------------
+    # Live streaming is optional; REST polling still works with it disabled.
+    enable_streaming: bool = True
+    stream_symbols: tuple[str, ...] = DEFAULT_WATCHLIST
+    coingecko_api_key: str | None = None
+    coingecko_cache_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    pairs_cache_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    overview_cache_ttl_seconds: int = Field(default=5, ge=0, le=60)
+
     # --- Phase 3: background tasks -----------------------------------------
     enable_background_tasks: bool = True
     metrics_refresh_seconds: int = Field(default=300, ge=30)

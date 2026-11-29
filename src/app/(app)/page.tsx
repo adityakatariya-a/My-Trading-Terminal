@@ -27,8 +27,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getTicker } from "@/lib/engine/server";
-import type { TickerQuote } from "@/lib/engine/types";
+import { getMarketOverview, getMarketStatus } from "@/lib/engine/server";
+import type { ConnectionHealth, MarketQuote } from "@/lib/engine/types";
 import {
   closedTrades,
   metrics,
@@ -63,14 +63,14 @@ const OVERVIEW_SYMBOLS = [
 ];
 
 export default async function OverviewPage() {
-  const results = await Promise.all(
-    OVERVIEW_SYMBOLS.map(async (symbol) => ({
-      symbol,
-      result: await getTicker(symbol),
-    })),
-  );
-  const live = results.filter((item) => item.result.ok);
-  const failed = results.filter((item) => !item.result.ok);
+  const [overviewResult, statusResult] = await Promise.all([
+    getMarketOverview(OVERVIEW_SYMBOLS),
+    getMarketStatus(),
+  ]);
+  const overview = overviewResult.ok ? overviewResult.data : null;
+  const quotes = overview?.quotes ?? [];
+  const failed = overview?.unavailable ?? [];
+  const connection = statusResult.ok ? statusResult.data.connections[0] : null;
   const activeSignals = signals.filter((signal) => signal.status === "active");
 
   const equityValues = [
@@ -159,17 +159,19 @@ export default async function OverviewPage() {
             <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-3">
               <SectionTitle
                 title="Market overview"
-                description="Live quotes from the market-data engine. Spread is the quoted bid/ask gap."
+                description="Normalised quotes from the market-data engine. Every row shows its exchange, quote asset, source and freshness."
               />
               <div className="flex items-center gap-2">
-                <ProvenanceBadge kind="live" />
+                <ProvenanceBadge kind={connection?.connected ? "live" : "delayed"} />
                 <span className="text-[10px] text-muted-foreground">
-                  {live.length}/{results.length} symbols
+                  {quotes.length}/{OVERVIEW_SYMBOLS.length} symbols
                 </span>
               </div>
             </div>
 
-            {live.length === 0 ? (
+            {connection ? <StreamHealth connection={connection} /> : null}
+
+            {quotes.length === 0 ? (
               <div className="p-4">
                 <EmptyState
                   icon={Radar}
@@ -181,11 +183,11 @@ export default async function OverviewPage() {
               <Table>
                 <TableHeader>
                   <TableRow className="border-border hover:bg-transparent">
-                    {["Asset", "Price", "24h volume", "Spread", "Status", ""].map((header) => (
+                    {["Asset", "Price", "24h", "24h volume", "Spread", "Source", "Status"].map((header) => (
                       <TableHead
                         key={header}
                         className={`h-9 px-4 text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground ${
-                          header === "Price" || header === "24h volume" || header === "Spread" ? "text-right" : ""
+                          ["Price", "24h", "24h volume", "Spread"].includes(header) ? "text-right" : ""
                         }`}
                       >
                         {header}
@@ -194,44 +196,17 @@ export default async function OverviewPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {live.map(({ symbol, result }) => {
-                    const quote = (result as { ok: true; data: TickerQuote }).data;
-                    return (
-                      <TableRow key={symbol} className="border-border/70 hover:bg-white/[0.03]">
-                        <TableCell className="px-4 py-2.5">
-                          <Link
-                            href={`/analysis/${symbol}`}
-                            className="group flex items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
-                          >
-                            <span className="font-mono text-[13px] font-medium group-hover:text-primary">
-                              {symbol}
-                            </span>
-                            <span className="text-[11px] text-muted-foreground">
-                              {symbolName(symbol)}
-                            </span>
-                          </Link>
-                        </TableCell>
-                        <TableCell className="px-4 py-2.5 text-right font-mono text-[13px]">
-                          {formatPrice(quote.last)}
-                        </TableCell>
-                        <TableCell className="px-4 py-2.5 text-right font-mono text-[12px] text-muted-foreground">
-                          {quote.volume_24h !== null ? formatCompact(quote.volume_24h) : "—"}
-                        </TableCell>
-                        <TableCell className="px-4 py-2.5 text-right font-mono text-[12px] text-muted-foreground">
-                          {quote.spread_bps.toFixed(2)} bps
-                        </TableCell>
-                        <TableCell className="px-4 py-2.5">
-                          <ProvenanceBadge kind={quote.data_status} />
-                        </TableCell>
-                        <TableCell className="px-4 py-2.5 text-right">
-                          <span className="text-[11px] text-muted-foreground">{quote.provider}</span>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
+                  {quotes.map((quote) => (
+                    <MarketRow key={quote.symbol} quote={quote} />
+                  ))}
                 </TableBody>
               </Table>
             )}
+
+            <p className="border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
+              A REST poll is shown as DELAYED; only a streamed tick is LIVE. USDT pairs are labelled
+              USDT and treated as a USD proxy — they are not USD pairs.
+            </p>
 
             {failed.length > 0 ? (
               <p className="border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
@@ -426,6 +401,84 @@ export default async function OverviewPage() {
           </section>
         </div>
       </div>
+    </div>
+  );
+}
+
+function MarketRow({ quote }: { quote: MarketQuote }) {
+  const change = quote.change_24h_pct;
+  return (
+    <TableRow className="border-border/70 hover:bg-white/[0.03]">
+      <TableCell className="px-4 py-2.5">
+        <Link
+          href={`/analysis/${quote.symbol}`}
+          className="group flex items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
+        >
+          <span className="font-mono text-[13px] font-medium group-hover:text-primary">
+            {quote.symbol}
+          </span>
+          <span className="text-[11px] text-muted-foreground">{symbolName(quote.symbol)}</span>
+          <span className="rounded border border-border px-1 font-mono text-[9px] text-muted-foreground">
+            {quote.quote_asset}
+          </span>
+        </Link>
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right font-mono text-[13px]">
+        {formatPrice(quote.last)}
+      </TableCell>
+      <TableCell
+        className={`px-4 py-2.5 text-right font-mono text-[12px] ${
+          change === null ? "text-muted-foreground" : change >= 0 ? "text-bull" : "text-bear"
+        }`}
+      >
+        {change === null ? "—" : formatPercent(change, { sign: true })}
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right font-mono text-[12px] text-muted-foreground">
+        {quote.volume_24h !== null ? formatCompact(quote.volume_24h) : "—"}
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right font-mono text-[12px] text-muted-foreground">
+        {quote.spread_bps.toFixed(2)} bps
+      </TableCell>
+      <TableCell className="px-4 py-2.5">
+        <span
+          className="font-mono text-[11px] text-muted-foreground"
+          title={`${quote.exchange} · ${quote.exchange_symbol} · fetched ${formatDateTimeUtc(quote.fetched_at)}`}
+        >
+          {quote.source}
+        </span>
+      </TableCell>
+      <TableCell className="px-4 py-2.5">
+        <ProvenanceBadge kind={quote.data_status} />
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function StreamHealth({ connection }: { connection: ConnectionHealth }) {
+  const tone = connection.connected
+    ? "border-bull/30 bg-bull/10 text-bull"
+    : connection.status === "disabled"
+      ? "border-white/12 bg-white/5 text-muted-foreground"
+      : "border-warn/30 bg-warn/10 text-warn";
+  const host = connection.url ? connection.url.replace(/^wss?:\/\//, "").split("/")[0] : "—";
+  const age = connection.last_message_age_seconds;
+  return (
+    <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-4 py-2 text-[10px] ${tone}`}>
+      <span className="font-mono font-semibold tracking-wide">
+        {connection.provider.toUpperCase()} STREAM · {connection.status.toUpperCase()}
+      </span>
+      <span className="font-mono text-muted-foreground">{host}</span>
+      <span className="text-muted-foreground">
+        last message {age === null ? "—" : `${age.toFixed(1)}s ago`}
+      </span>
+      <span className="text-muted-foreground">
+        {connection.messages} msgs · {connection.reconnects} reconnects · {connection.errors} errors
+      </span>
+      {connection.last_error ? (
+        <span className="truncate text-bear/80" title={connection.last_error}>
+          {connection.last_error}
+        </span>
+      ) : null}
     </div>
   );
 }

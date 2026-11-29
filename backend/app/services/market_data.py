@@ -393,6 +393,7 @@ class MarketDataService:
                 last=snapshot.last,
                 volume_24h=snapshot.volume_24h,
                 fetched_at=snapshot.fetched_at.replace(tzinfo=timezone.utc),
+                change_24h_pct=snapshot.change_24h_pct,
             )
         age = (self._clock() - snapshot.fetched_at).total_seconds()
         if age > 300:
@@ -416,6 +417,7 @@ class MarketDataService:
             volume_24h=snapshot.volume_24h,
             spread=spread,
             spread_bps=round(spread / mid * 10_000, 4),
+            change_24h_pct=snapshot.change_24h_pct,
             warnings=[],
         )
 

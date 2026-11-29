@@ -4,7 +4,12 @@ import type {
   CandleSeries,
   EngineHealth,
   EngineErrorBody,
+  MarketOverview,
+  MarketPairs,
+  MarketStatus,
   ProviderState,
+  ReferenceList,
+  StreamTick,
   TickerQuote,
   Watchlist,
 } from "@/lib/engine/types";
@@ -121,4 +126,32 @@ export function getProviderStates(
 
 export function getWatchlist(): Promise<EngineResult<Watchlist>> {
   return engineGet<Watchlist>("market/watchlist");
+}
+
+export function getMarketOverview(
+  symbols?: string[],
+): Promise<EngineResult<MarketOverview>> {
+  return engineGet<MarketOverview>("market/overview", {
+    symbols: symbols?.length ? symbols.join(",") : undefined,
+  });
+}
+
+export function getMarketPairs(limit = 100): Promise<EngineResult<MarketPairs>> {
+  return engineGet<MarketPairs>("market/pairs", { limit });
+}
+
+export function getMarketReference(
+  limit = 25,
+): Promise<EngineResult<ReferenceList>> {
+  return engineGet<ReferenceList>("market/reference", { limit });
+}
+
+export function getMarketStatus(
+  probe = false,
+): Promise<EngineResult<MarketStatus>> {
+  return engineGet<MarketStatus>("market/status", { probe });
+}
+
+export function getMarketLive(): Promise<EngineResult<StreamTick[]>> {
+  return engineGet<StreamTick[]>("market/live");
 }
