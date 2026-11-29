@@ -8,17 +8,34 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.analysis.risk_engine import MarketLevels, RiskEngine
 from app.config import Settings
 from app.models import AccountSettings, PaperTrade
-from app.schemas import PositionSizeRequest, RiskValidationRequest
+from app.schemas import (
+    PositionSizeRequest,
+    RiskEvaluateRequest,
+    RiskValidationRequest,
+)
+from app.services.risk_inputs import (
+    account_config,
+    account_state,
+    instrument_spec,
+    quote_to_account_fx,
+)
 from app.timeutils import utcnow
 
 
 def _to_minor(value_usd: float, fx: float) -> int:
     return int(round(value_usd * fx * 100))
+
+
+def _dec(value: float | None) -> Decimal | None:
+    return None if value is None else Decimal(repr(value))
 
 
 class RiskService:
@@ -76,6 +93,58 @@ class RiskService:
                 else 0.0
             ),
         }
+
+    async def evaluate_trade(
+        self,
+        user_id: uuid.UUID,
+        account: AccountSettings,
+        request: RiskEvaluateRequest,
+    ) -> dict:
+        """Run the Phase 6 engine and return the full trade plan as a dict."""
+        symbol = request.symbol.upper()
+        fx = quote_to_account_fx(self._settings, symbol, account.base_currency)
+        async with self._session_factory() as session:
+            spec = await instrument_spec(
+                session, symbol, account, fx, self._settings
+            )
+            state = await account_state(session, user_id, fx)
+        config = account_config(self._settings, account, fx)
+        levels = MarketLevels(
+            swing_high=_dec(request.swing_high),
+            swing_low=_dec(request.swing_low),
+            atr=_dec(request.atr),
+            strategy_invalidation=_dec(request.strategy_invalidation),
+            support=_dec(request.support),
+            resistance=_dec(request.resistance),
+        )
+        take_profits = None
+        if all(
+            value is not None
+            for value in (
+                request.take_profit_1,
+                request.take_profit_2,
+                request.take_profit_3,
+            )
+        ):
+            take_profits = (
+                request.take_profit_1,
+                request.take_profit_2,
+                request.take_profit_3,
+            )
+        engine = RiskEngine(config, spec, state=state, levels=levels)
+        plan = engine.evaluate(
+            direction=request.direction,
+            entry=Decimal(repr(request.entry)),
+            stop=_dec(request.stop),
+            size=_dec(request.size),
+            take_profits=take_profits,
+            spread_bps=Decimal(repr(request.spread_bps)),
+            data_age_seconds=_dec(request.data_age_seconds),
+            max_data_age_seconds=Decimal(repr(request.max_data_age_seconds)),
+            use_structure_stop=request.use_structure_stop,
+            risk_basis=request.risk_basis,
+        )
+        return plan.to_dict()
 
     async def validate(
         self,

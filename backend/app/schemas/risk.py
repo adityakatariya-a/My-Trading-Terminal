@@ -90,3 +90,32 @@ class ExposureRead(BaseModel):
     max_positions: int
     by_symbol: list[ExposureBucket]
     as_of: datetime
+
+
+class RiskEvaluateRequest(BaseModel):
+    """Run the full deterministic risk engine on a hypothetical setup.
+
+    Unlike ``/risk/validate`` this returns a complete trade plan (stop, three
+    targets, sizing, fees, margin, R:R) or an explicit rejection with every
+    reason code. The LLM has no influence over this result.
+    """
+
+    symbol: str = Field(min_length=3, max_length=32)
+    direction: Direction
+    entry: float = Field(gt=0)
+    stop: float | None = Field(default=None, gt=0)
+    size: float | None = Field(default=None, gt=0)
+    take_profit_1: float | None = Field(default=None, gt=0)
+    take_profit_2: float | None = Field(default=None, gt=0)
+    take_profit_3: float | None = Field(default=None, gt=0)
+    spread_bps: float = Field(default=0.0, ge=0)
+    data_age_seconds: float | None = Field(default=None, ge=0)
+    max_data_age_seconds: float = Field(default=60.0, gt=0)
+    use_structure_stop: bool = True
+    risk_basis: Literal["costs", "price"] = "costs"
+    swing_high: float | None = Field(default=None, gt=0)
+    swing_low: float | None = Field(default=None, gt=0)
+    atr: float | None = Field(default=None, gt=0)
+    strategy_invalidation: float | None = Field(default=None, gt=0)
+    support: float | None = Field(default=None, gt=0)
+    resistance: float | None = Field(default=None, gt=0)

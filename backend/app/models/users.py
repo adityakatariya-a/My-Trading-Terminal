@@ -111,6 +111,12 @@ class AccountSettings(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     max_leverage_bps: Mapped[int] = mapped_column(
         Integer, nullable=False, default=10_000
     )
+    max_portfolio_exposure_pct: Mapped[float] = mapped_column(
+        Float, nullable=False, default=100.0
+    )
+    max_consecutive_losses: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3
+    )
     min_rr: Mapped[float] = mapped_column(Float, nullable=False, default=1.2)
     max_spread_bps: Mapped[float] = mapped_column(
         Float, nullable=False, default=5.0

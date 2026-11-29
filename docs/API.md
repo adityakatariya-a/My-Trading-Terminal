@@ -375,21 +375,55 @@ Response `202`:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/risk/evaluate` | Ad-hoc sizing for a hypothetical setup |
-| `GET` | `/risk/state` | Today/week usage, open risk, blocking reasons |
-| `GET` | `/risk/limits` | Effective limits (profile + hard caps applied) |
+| `POST` | `/risk/evaluate` | Full deterministic trade plan for a hypothetical setup |
+| `POST` | `/risk/position-size` | Deterministic size from capital, risk bps, stop distance |
+| `POST` | `/risk/validate` | Lightweight check of a hypothetical trade against every limit |
+| `GET` | `/risk/exposure` | Open notional, open risk and per-symbol buckets |
 
 `POST /risk/evaluate`
+
+All fields except `symbol`, `direction` and `entry` are optional. When `stop` is
+omitted and `use_structure_stop` is true the stop is derived from the supplied
+structure (`swing_low`/`support`/`strategy_invalidation` minus an ATR buffer for
+longs, mirrored for shorts). The engine sizes the position unless `size` is
+given, in which case that exact quantity is validated.
 
 ```json
 {
   "symbol": "BTC-USD", "direction": "long",
-  "entry": "58800.00", "stop_loss": "58600.00",
-  "take_profits": ["59050.00", "59300.00", "59550.00"]
+  "entry": 100000, "stop": 99000,
+  "swing_low": 99500, "atr": 800,
+  "resistance": 103000, "swing_high": 105000,
+  "spread_bps": 2, "data_age_seconds": 3
 }
 ```
 
-Response: same `risk` object as in analysis, plus `checks[]` with pass/fail per gate.
+The response is the complete plan. `validation_status` is `approved` or
+`rejected`; rejections still return every computed number plus a `violations[]`
+list so the UI can explain *why* there is no trade.
+
+```json
+{
+  "entry": 100000.0, "stop_loss": 99000.0,
+  "tp1": 103000.0, "tp2": 105000.0, "tp3": 105500.0,
+  "risk_amount": 250.0, "position_size": 0.00120412,
+  "estimated_fees": 133.63, "estimated_slippage": 4.45,
+  "max_loss": 249.99, "potential_profit": 559.58,
+  "risk_reward": 5.0, "margin_required": 11191.65,
+  "leverage_used": 0.22, "validation_status": "approved",
+  "violations": []
+}
+```
+
+Rejection codes: `STOP_MISSING`, `STOP_WRONG_SIDE`, `INVALID_PRICE`,
+`PRICE_NOT_ON_TICK`, `POSITION_SIZE_EXCEEDS_RISK`, `MIN_LOT_VIOLATION`,
+`MIN_NOTIONAL_VIOLATION`, `DAILY_LOSS_LIMIT`, `WEEKLY_LOSS_LIMIT`,
+`MAX_POSITIONS`, `MAX_CONSECUTIVE_LOSSES`, `PORTFOLIO_EXPOSURE`,
+`INSUFFICIENT_MARGIN`, `STALE_DATA`, `SPREAD_TOO_WIDE`, `RR_BELOW_MIN`,
+`MISSING_CONTRACT_INFO`, `KILL_SWITCH`.
+
+`risk_basis` (`costs` default, or `price`) selects whether the per-trade risk
+gate compares the cost-inclusive max loss or only the distance to the stop.
 
 ---
 
@@ -692,13 +726,15 @@ size; an analysis that produced `no_trade` cannot become a signal (`409`).
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| POST | `/risk/evaluate` | Full Phase 6 plan (stop, TP1–3, sizing, fees, margin, R:R) |
 | POST | `/risk/position-size` | Deterministic size from capital, risk bps, stop distance |
 | POST | `/risk/validate` | Check a hypothetical trade against every limit |
 | GET | `/risk/exposure` | Open notional, open risk and per-symbol buckets |
 
-Violation codes include `KILL_SWITCH`, `STOP_SIDE`, `SCORE_BELOW_MIN`,
-`EDGE_BELOW_COSTS`, `SPREAD_TOO_WIDE`, `RR_BELOW_MIN`, `RISK_ABOVE_LIMIT`,
-`LEVERAGE_EXCEEDED`, `MAX_POSITIONS`, `MAX_SYMBOL_POSITIONS`.
+`/risk/validate` uses the legacy violation codes `KILL_SWITCH`, `STOP_SIDE`,
+`SCORE_BELOW_MIN`, `EDGE_BELOW_COSTS`, `SPREAD_TOO_WIDE`, `RR_BELOW_MIN`,
+`RISK_ABOVE_LIMIT`, `LEVERAGE_EXCEEDED`, `MAX_POSITIONS`,
+`MAX_SYMBOL_POSITIONS`. `/risk/evaluate` uses the engine codes listed in §7.
 
 ### 15.7 Paper trading and journal
 
@@ -712,9 +748,12 @@ Violation codes include `KILL_SWITCH`, `STOP_SIDE`, `SCORE_BELOW_MIN`,
 | POST | `/paper/journal` | Attach a journal entry (one per trade) |
 | GET | `/paper/journal` | List journal entries |
 
-Opening a trade whose risk exceeds the configured per-trade limit returns
-`422 RISK_LIMIT_EXCEEDED`. Closing computes gross P&L in minor units, subtracts
-round-trip fees, and stores `r_multiple` against the initial risk.
+Opening a trade runs the Phase 6 risk engine as the final authority. If it does
+not approve, the request returns `422 RISK_LIMIT_EXCEEDED` with the engine's
+`violations[]` in `error.details` (e.g. `POSITION_SIZE_EXCEEDS_RISK`,
+`MAX_POSITIONS`, `DAILY_LOSS_LIMIT`). When `size` is omitted the engine sizes the
+position from the account's risk-per-trade. Closing computes gross P&L in minor
+units, subtracts round-trip fees, and stores `r_multiple` against the initial risk.
 
 ### 15.8 Analytics
 

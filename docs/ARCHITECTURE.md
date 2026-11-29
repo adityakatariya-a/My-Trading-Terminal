@@ -850,3 +850,84 @@ invented context.
 * A live walk-forward replay over 600 real 5m BTCUSDT candles produced 19 signals
   across 543 evaluations (3.5%) with all stop/target/score invariants holding —
   the engine does not force trades.
+
+---
+
+## 22. Phase 6 — Risk & money-management engine
+
+### 22.1 Authority
+
+`app/analysis/risk_engine.py` is a pure, deterministic module with no database,
+network or LLM access. It is the **final authority** before a paper trade opens:
+`PaperService.open()` builds the engine inputs, calls `evaluate()`, and refuses to
+persist the trade unless `plan.approved` is true. A rejection surfaces as
+`422 RISK_LIMIT_EXCEEDED` with the engine's `violations[]` attached.
+
+All money arithmetic uses `Decimal` (context precision 28). Floats are accepted
+only at the API boundary and converted through their shortest `repr`, so no binary
+rounding artefact reaches the authoritative maths.
+
+### 22.2 Inputs
+
+* `InstrumentSpec` — tick size, quantity precision, lot size, contract multiplier,
+  min quantity/notional, max leverage, margin rate, maker/taker fee bps, slippage
+  bps. Unknown/invalid specs are rejected with `MISSING_CONTRACT_INFO`.
+* `AccountRiskConfig` — capital, currency, risk %, daily/weekly loss %, max open
+  positions, max portfolio exposure %, max consecutive losses, min R:R, max
+  spread, quote→account FX, kill switch.
+* `AccountState` — open positions/notional, realised P&L today/week, consecutive
+  losses, derived from paper trades by `app/services/risk_inputs.py`.
+* `MarketLevels` — swing high/low, ATR, strategy invalidation, support/resistance.
+
+### 22.3 Sizing
+
+`risk_per_unit = |entry − stop| × multiplier × fx + entry/exit fees + slippage +
+spread`. `size = risk_amount / risk_per_unit`, then rounded **down** to the lot
+size and quantity precision, so `max_loss ≤ risk_amount` always. Notional, margin,
+leverage and the portfolio-exposure cap are computed in the account currency.
+
+### 22.4 Stops and targets
+
+* `structure_stop()` places the stop beyond the structural references (lowest of
+  swing low / invalidation / support minus an ATR buffer for longs; mirrored for
+  shorts). It never consults R:R, so a stop is never moved to manufacture reward.
+* `take_profits()` prefers real levels (resistance/swing high for longs, support/
+  swing low for shorts), requiring ≥1R/1.5R/2.5R respectively, then falls back to
+  1.5R/2.5R/4R. Targets are aligned to tick and forced monotonic.
+* Partial splits 50/30/20, break-even at +1R, and an ATR trailing-stop rule are
+  emitted with every plan.
+
+### 22.5 Rejection gates
+
+`STOP_MISSING`, `STOP_WRONG_SIDE`, `INVALID_PRICE`, `PRICE_NOT_ON_TICK`,
+`POSITION_SIZE_EXCEEDS_RISK`, `MIN_LOT_VIOLATION`, `MIN_NOTIONAL_VIOLATION`,
+`DAILY_LOSS_LIMIT`, `WEEKLY_LOSS_LIMIT`, `MAX_POSITIONS`,
+`MAX_CONSECUTIVE_LOSSES`, `PORTFOLIO_EXPOSURE`, `INSUFFICIENT_MARGIN`,
+`STALE_DATA`, `SPREAD_TOO_WIDE`, `RR_BELOW_MIN`, `MISSING_CONTRACT_INFO`,
+`KILL_SWITCH`. Gates accumulate rather than short-circuit, so the operator sees
+every reason.
+
+### 22.6 Integration
+
+* `POST /risk/evaluate` returns the full `TradePlan` (entry, stop, TP1–3, sizing,
+  fees, slippage, max loss, potential profit, R:R, margin, leverage, trailing,
+  break-even, `validation_status`, `violations`).
+* `POST /risk/position-size`, `POST /risk/validate` and `GET /risk/exposure`
+  remain available unchanged.
+* New account columns `max_portfolio_exposure_pct` and `max_consecutive_losses`
+  (migration `0004_risk_engine_fields`).
+
+### 22.7 Validation
+
+* 45 isolated unit tests (`tests/test_risk_engine.py`) cover sizing with
+  multipliers/lots/precision, fee/slippage/spread inclusion, structure and ATR
+  stops, structural and fallback targets, every rejection code, explicit-size
+  validation, risk-basis selection and Decimal determinism.
+* 5 endpoint tests cover approved plans, structural stop derivation, missing
+  stop, low R:R and oversized positions.
+* Full suite: **200 backend tests pass**; frontend typecheck clean.
+* Live check against the running engine: a structural BTC-USD long returned an
+  approved plan (auto-sized, `max_loss ≤ risk_amount`); an oversized size was
+  rejected with `POSITION_SIZE_EXCEEDS_RISK` + margin/exposure reasons; a low-R:R
+  setup was rejected with `RR_BELOW_MIN`; a paper trade without a stop was
+  refused. No trade opened without an approved engine plan.

@@ -33,6 +33,8 @@ class AccountSettingsRead(BaseModel):
     max_positions: int
     max_symbol_positions: int
     max_leverage_bps: int
+    max_portfolio_exposure_pct: float
+    max_consecutive_losses: int
     min_rr: float
     max_spread_bps: float
     min_net_edge_bps: float
@@ -55,6 +57,8 @@ class AccountSettingsUpdate(BaseModel):
     max_positions: int | None = Field(default=None, ge=1, le=50)
     max_symbol_positions: int | None = Field(default=None, ge=1, le=50)
     max_leverage_bps: int | None = Field(default=None, ge=0, le=100_000)
+    max_portfolio_exposure_pct: float | None = Field(default=None, ge=0, le=1000)
+    max_consecutive_losses: int | None = Field(default=None, ge=1, le=100)
     min_rr: float | None = Field(default=None, gt=0, le=100)
     max_spread_bps: float | None = Field(default=None, ge=0, le=1000)
     min_net_edge_bps: float | None = Field(default=None, ge=0, le=10_000)

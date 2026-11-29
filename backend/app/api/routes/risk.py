@@ -7,6 +7,7 @@ from app.schemas import (
     ExposureRead,
     PositionSizeRead,
     PositionSizeRequest,
+    RiskEvaluateRequest,
     RiskValidationRead,
     RiskValidationRequest,
 )
@@ -37,6 +38,18 @@ async def validate_trade(
 ) -> RiskValidationRead:
     account = await accounts.get(context.user_id)
     return RiskValidationRead(**await service.validate(context.user_id, account, payload))
+
+
+@router.post("/evaluate")
+async def evaluate_trade(
+    payload: RiskEvaluateRequest,
+    context: SessionContext = Depends(get_session_context),
+    accounts: AccountService = Depends(get_account_service),
+    service: RiskService = Depends(get_risk_service),
+) -> dict:
+    """Full Phase 6 trade plan, or a rejection listing every reason."""
+    account = await accounts.get(context.user_id)
+    return await service.evaluate_trade(context.user_id, account, payload)
 
 
 @router.get("/exposure", response_model=ExposureRead)

@@ -9,6 +9,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.analysis.risk_engine import MarketLevels, RiskEngine, summarise
 from app.config import Settings
 from app.errors import Conflict, InvalidRequest, NotFound, RiskLimitExceeded
 from app.models import JournalEntry, PaperTrade, TradeSignal
@@ -17,6 +18,13 @@ from app.schemas import (
     PaperTradeClose,
     PaperTradeCreate,
     PaperTradeUpdate,
+)
+from app.services.risk_inputs import (
+    account_config,
+    account_state,
+    instrument_spec,
+    quote_to_account_fx,
+    require_account,
 )
 from app.timeutils import utcnow
 
@@ -37,21 +45,49 @@ class PaperService:
     async def open(self, user_id: uuid.UUID, payload: PaperTradeCreate) -> PaperTrade:
         async with self._session_factory() as session:
             levels = await self._resolve_levels(session, user_id, payload)
-            fx = self._settings.fx_usd_inr
-            size = levels["size"]
-            stop_distance = abs(levels["entry"] - levels["stop"])
-            risk_minor = _to_minor(size * stop_distance, fx)
-            notional_minor = _to_minor(size * levels["entry"], fx)
-            fees_minor = int(
-                round(notional_minor * 2 * self._settings.taker_fee_bps / 10_000)
+            account = await require_account(session, self._settings, user_id)
+            quote_fx = quote_to_account_fx(
+                self._settings, levels["symbol"], account.base_currency
             )
+            spec = await instrument_spec(
+                session, levels["symbol"], account, quote_fx, self._settings
+            )
+            config = account_config(self._settings, account, quote_fx)
+            state = await account_state(session, user_id, quote_fx)
 
-            limit_minor = await self._risk_limit(session, user_id)
-            if limit_minor is not None and risk_minor > limit_minor:
+            # The risk engine is the final authority: nothing below this line
+            # may open a trade that it has not approved.
+            engine = RiskEngine(config, spec, state=state, levels=MarketLevels())
+            explicit_size = levels["size"]
+            plan = engine.evaluate(
+                direction=levels["direction"],
+                entry=Decimal(str(levels["entry"])),
+                stop=Decimal(str(levels["stop"])),
+                size=(
+                    Decimal(str(explicit_size))
+                    if explicit_size is not None
+                    else None
+                ),
+                take_profits=(
+                    levels["take_profit_1"],
+                    levels["take_profit_2"],
+                    levels["take_profit_3"],
+                ),
+                spread_bps=Decimal("0"),
+                use_structure_stop=False,
+                risk_basis="price",
+            )
+            if not plan.approved:
                 raise RiskLimitExceeded(
-                    "The trade risk exceeds the configured per-trade limit.",
-                    details={"risk_minor": risk_minor, "limit_minor": limit_minor},
+                    "The trade violates the configured risk limits.",
+                    details={
+                        "violations": plan.violations,
+                        "summary": summarise(plan.violations),
+                    },
                 )
+
+            risk_minor = int(round(plan.price_risk * 100))
+            fees_minor = int(round(plan.estimated_fees * 100))
 
             trade = PaperTrade(
                 user_id=user_id,
@@ -61,12 +97,12 @@ class PaperService:
                 symbol=levels["symbol"],
                 direction=levels["direction"],
                 timeframe=levels["timeframe"],
-                entry_price=Decimal(str(levels["entry"])),
-                stop=Decimal(str(levels["stop"])),
-                take_profit_1=Decimal(str(levels["take_profit_1"])),
-                take_profit_2=Decimal(str(levels["take_profit_2"])),
-                take_profit_3=Decimal(str(levels["take_profit_3"])),
-                size=Decimal(str(size)),
+                entry_price=plan.entry,
+                stop=plan.stop,
+                take_profit_1=plan.tp1,
+                take_profit_2=plan.tp2,
+                take_profit_3=plan.tp3,
+                size=plan.position_size,
                 risk_minor=risk_minor,
                 fees_minor=fees_minor,
                 status="open",
@@ -224,7 +260,7 @@ class PaperService:
                 "take_profit_1": float(signal.take_profit_1),
                 "take_profit_2": float(signal.take_profit_2),
                 "take_profit_3": float(signal.take_profit_3),
-                "size": payload.size if payload.size is not None else float(signal.size),
+                "size": payload.size,
             }
 
         assert payload.symbol and payload.direction and payload.timeframe
@@ -234,19 +270,6 @@ class PaperService:
             raise InvalidRequest("A long stop must be below the entry.")
         if payload.direction == "short" and stop <= entry:
             raise InvalidRequest("A short stop must be above the entry.")
-        size = payload.size
-        if size is None:
-            account_risk = await self._risk_limit(session, user_id)
-            fx = self._settings.fx_usd_inr
-            size = (
-                ((account_risk or 0) / 100) / (abs(entry - stop) * fx)
-                if account_risk and abs(entry - stop) > 0
-                else 0.0
-            )
-            if size <= 0:
-                raise RiskLimitExceeded(
-                    "Cannot size this trade from the configured risk limit."
-                )
         return {
             "instrument_id": None,
             "signal_id": None,
@@ -259,20 +282,8 @@ class PaperService:
             "take_profit_1": float(payload.take_profit_1),
             "take_profit_2": float(payload.take_profit_2),
             "take_profit_3": float(payload.take_profit_3),
-            "size": float(size),
+            "size": payload.size,
         }
-
-    async def _risk_limit(
-        self, session: AsyncSession, user_id: uuid.UUID
-    ) -> int | None:
-        from app.models import AccountSettings
-
-        account = await session.scalar(
-            select(AccountSettings).where(AccountSettings.user_id == user_id)
-        )
-        if account is None:
-            return None
-        return account.capital_minor * account.risk_per_trade_bps // 10_000
 
     async def _require_open(
         self, session: AsyncSession, user_id: uuid.UUID, trade_id: uuid.UUID

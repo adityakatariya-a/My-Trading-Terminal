@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     default_daily_loss_limit_minor: int = Field(default=100_000, ge=0)
     default_weekly_loss_limit_minor: int = Field(default=250_000, ge=0)
     default_max_positions: int = Field(default=4, ge=1, le=50)
+    default_max_consecutive_losses: int = Field(default=3, ge=1, le=100)
+    default_max_portfolio_exposure_pct: float = Field(default=100.0, ge=0)
     default_min_rr: float = Field(default=1.2, gt=0)
     default_max_spread_bps: float = Field(default=5.0, ge=0)
     default_min_net_edge_bps: float = Field(default=20.0, ge=0)

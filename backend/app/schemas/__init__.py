@@ -67,6 +67,7 @@ from app.schemas.risk import (
     ExposureRead,
     PositionSizeRead,
     PositionSizeRequest,
+    RiskEvaluateRequest,
     RiskValidationRead,
     RiskValidationRequest,
 )
@@ -116,6 +117,7 @@ __all__ = [
     "PositionSizeRead",
     "RiskValidationRequest",
     "RiskValidationRead",
+    "RiskEvaluateRequest",
     "ExposureRead",
     # paper
     "PaperTradeCreate",

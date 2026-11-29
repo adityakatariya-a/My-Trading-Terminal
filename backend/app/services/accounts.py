@@ -82,6 +82,8 @@ class AccountService:
             daily_loss_limit_minor=s.default_daily_loss_limit_minor,
             weekly_loss_limit_minor=s.default_weekly_loss_limit_minor,
             max_positions=s.default_max_positions,
+            max_consecutive_losses=s.default_max_consecutive_losses,
+            max_portfolio_exposure_pct=s.default_max_portfolio_exposure_pct,
             min_rr=s.default_min_rr,
             max_spread_bps=s.default_max_spread_bps,
             min_net_edge_bps=s.default_min_net_edge_bps,
