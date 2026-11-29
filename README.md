@@ -1,9 +1,19 @@
 # Trading Intelligence Platform
 
-Personal, paper-only crypto trading research platform. Phase 1 delivers the
-foundation and the verified market-data layer.
+Personal, paper-only crypto trading research platform. Phase 0 (foundation and
+verified market-data layer) is implemented; the Phase 1 design documents below
+are awaiting approval before any further code is written.
 
-## Architecture (phase 1)
+## Design documents (phase 1 — awaiting approval)
+
+| Doc | Contents |
+| --- | --- |
+| [docs/PRD.md](docs/PRD.md) | Product requirements, modules, roadmap, MVP acceptance criteria |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, pipelines, database schema/ERD, security, deployment |
+| [docs/API.md](docs/API.md) | REST endpoints, error codes, WebSocket events |
+| [docs/FRONTEND.md](docs/FRONTEND.md) | Routes, components, UI states, design system |
+
+## Architecture (phase 0 — implemented)
 
 ```
 Next.js (port 4000)                    FastAPI engine (127.0.0.1:8000)
@@ -73,7 +83,7 @@ warnings. Series older than five intervals trigger failover.
 | `bun run backend:migrate` | Apply Alembic migrations |
 | `bun run typecheck` | TypeScript check |
 
-## Phase 1 limitations
+## Phase 0 limitations
 
 - No Redis in this sandbox; TTL caching uses Postgres. Swap `PostgresCache`
   for a Redis implementation later without touching the service.

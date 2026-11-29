@@ -56,7 +56,7 @@ export default async function Home() {
                 Trading Intelligence
               </p>
               <p className="text-xs text-muted-foreground">
-                Market data foundation · phase 1
+                Market data foundation · phase 0
               </p>
             </div>
           </div>
