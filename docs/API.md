@@ -611,3 +611,129 @@ export interface NoTradeReason { code: string; detail: string; }
 
 Decimal strings must be parsed with a decimal library for arithmetic and rendered
 as-is otherwise. Never `Number()` a price that feeds an order.
+
+---
+
+## 15. Implemented API (Phase 3)
+
+The endpoints below are live on the FastAPI engine. All paths are prefixed with
+`/api/v1`. Unless stated otherwise they require both `x-engine-token` (injected
+by the Next BFF) and `Authorization: Bearer <access_token>`.
+
+### 15.1 Authentication
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| POST | `/auth/register` | engine token only | Create user + default account settings |
+| POST | `/auth/login` | engine token only | Verify credentials, create session, return JWT |
+| POST | `/auth/logout` | JWT | Revoke the current session (`jti`) |
+| GET | `/auth/me` | JWT | Current user profile |
+
+`POST /auth/login` returns:
+
+```json
+{ "access_token": "<jwt>", "token_type": "bearer",
+  "expires_at": "2026-01-01T00:00:00Z", "user": { "...": "..." } }
+```
+
+Logout sets `revoked_at` on the server-side `auth_sessions` row, so the token is
+rejected immediately (`401 UNAUTHORIZED`) rather than at expiry.
+
+### 15.2 Account
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/account/capital` | Current capital in minor units + version |
+| PUT | `/account/capital` | Replace capital (`capital_minor`) |
+| GET | `/account/settings` | Full risk configuration |
+| PUT | `/account/settings` | Partial update; increments `version` |
+
+All balances are integer minor units (paise). Risk percentages are basis points
+(1 bps = 0.01%). Updates are optimistic-concurrency safe via `version`.
+
+### 15.3 Markets
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/instruments` | List catalogue (`q` filters) |
+| GET | `/instruments/search` | Search by symbol / asset / name |
+| GET | `/instruments/snapshots` | Latest stored snapshot per symbol |
+| GET | `/instruments/{symbol}/snapshot` | Fetch + store a fresh best bid/ask |
+| GET | `/instruments/{symbol}/candles` | Stored candles, else a provider fetch |
+
+Candle responses carry `source` (`db` or `engine`) and `data_status`
+(`live` / `delayed` / `historical` / `unavailable`). No data is ever invented.
+
+### 15.4 Analysis
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/analysis/run` | Run the deterministic engine on a symbol/timeframe |
+| GET | `/analysis/history` | Recent analyses (`symbol`, `limit`) |
+| GET | `/analysis/{analysis_id}` | One stored analysis |
+
+Each result stores the indicator snapshot, structure, levels, `no_trade_reasons`
+and a `data_snapshot_hash`. When no valid opportunity exists the decision is
+`no_trade` and the reasons are always populated.
+
+### 15.5 Signals
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/signals` | Create from `analysis_id` or explicit levels |
+| GET | `/signals` | List (`status`, `symbol`, `limit`) |
+| GET | `/signals/{signal_id}` | One signal |
+| PATCH | `/signals/{signal_id}/status` | `active`/`executed`/`expired`/`invalidated` |
+
+A signal created from an analysis inherits its frozen entry, stop, targets and
+size; an analysis that produced `no_trade` cannot become a signal (`409`).
+
+### 15.6 Risk
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/risk/position-size` | Deterministic size from capital, risk bps, stop distance |
+| POST | `/risk/validate` | Check a hypothetical trade against every limit |
+| GET | `/risk/exposure` | Open notional, open risk and per-symbol buckets |
+
+Violation codes include `KILL_SWITCH`, `STOP_SIDE`, `SCORE_BELOW_MIN`,
+`EDGE_BELOW_COSTS`, `SPREAD_TOO_WIDE`, `RR_BELOW_MIN`, `RISK_ABOVE_LIMIT`,
+`LEVERAGE_EXCEEDED`, `MAX_POSITIONS`, `MAX_SYMBOL_POSITIONS`.
+
+### 15.7 Paper trading and journal
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/paper/trades` | Open from `signal_id` or explicit levels (size optional) |
+| GET | `/paper/trades` | List (`status`, `limit`) |
+| GET | `/paper/trades/{trade_id}` | One trade |
+| PATCH | `/paper/trades/{trade_id}` | Adjust stop / targets / notes (open only) |
+| POST | `/paper/trades/{trade_id}/close` | Close at a price and compute P&L + R |
+| POST | `/paper/journal` | Attach a journal entry (one per trade) |
+| GET | `/paper/journal` | List journal entries |
+
+Opening a trade whose risk exceeds the configured per-trade limit returns
+`422 RISK_LIMIT_EXCEEDED`. Closing computes gross P&L in minor units, subtracts
+round-trip fees, and stores `r_multiple` against the initial risk.
+
+### 15.8 Analytics
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/analytics` | P&L, win rate, profit factor, drawdown, expectancy, equity curve |
+
+Returns summaries for `all`, `day`, `week` and `month`, an equity curve from
+closed trades, and a per-strategy breakdown. A background task refreshes
+`performance_metrics` snapshots when `ENABLE_BACKGROUND_TASKS=true`.
+
+### 15.9 Data model
+
+15 domain tables: `users`, `auth_sessions`, `account_settings`, `instruments`,
+`market_snapshots`, `market_candles`, `watchlists`, `watchlist_items`,
+`strategies`, `analysis_results`, `trade_signals`, `risk_assessments`,
+`paper_trades`, `journal_entries`, `performance_metrics`, plus
+`api_connections` and `notifications` for integration metadata and alerts.
+
+UUID primary keys, foreign keys with `ON DELETE` behaviour, explicit indexes,
+check constraints on enums and positive prices, UTC timestamps, and numeric
+precision (`Numeric(24,10)` prices, `Numeric(30,10)` sizes, BIGINT minor units).

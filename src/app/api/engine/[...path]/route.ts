@@ -31,6 +31,8 @@ async function proxy(
 
   const headers: Record<string, string> = { accept: "application/json" };
   if (ENGINE_TOKEN) headers["x-engine-token"] = ENGINE_TOKEN;
+  const authorization = request.headers.get("authorization");
+  if (authorization) headers["authorization"] = authorization;
 
   let body: string | undefined;
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -78,4 +80,4 @@ async function proxy(
   });
 }
 
-export { proxy as GET, proxy as POST };
+export { proxy as GET, proxy as POST, proxy as PUT, proxy as PATCH, proxy as DELETE };

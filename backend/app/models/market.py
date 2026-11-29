@@ -1,5 +1,13 @@
+"""Market-data persistence: raw candles, provider health, cache, quality events.
+
+These tables predate the Phase 3 domain model and are kept intact. The only
+Phase 3 change is an optional ``instrument_id`` foreign key on
+``market_candles`` so candles can be joined to the instrument catalogue.
+"""
+
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -8,6 +16,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    ForeignKey,
     Identity,
     Index,
     Integer,
@@ -16,12 +25,9 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column
 
-
-class Base(DeclarativeBase):
-    pass
+from app.db.base import Base, JSONType
 
 
 class MarketCandle(Base):
@@ -41,9 +47,13 @@ class MarketCandle(Base):
             "open_time",
         ),
         Index("ix_market_candles_provider_time", "provider", "open_time"),
+        Index("ix_market_candles_instrument_time", "instrument_id", "open_time"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    instrument_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("instruments.id", ondelete="SET NULL"), nullable=True
+    )
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
     timeframe_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -63,7 +73,7 @@ class CacheEntry(Base):
     __tablename__ = "cache_entries"
 
     key: Mapped[str] = mapped_column(String(255), primary_key=True)
-    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

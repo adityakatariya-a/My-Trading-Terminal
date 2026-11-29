@@ -45,3 +45,18 @@ async def session_scope(
 ) -> AsyncIterator[AsyncSession]:
     async with factory() as session:
         yield session
+
+
+async def get_session(request) -> AsyncIterator[AsyncSession]:
+    """FastAPI dependency yielding a request-scoped session.
+
+    The session is rolled back on any exception so a failed request never leaves
+    a partially-applied transaction behind.
+    """
+    factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
+    async with factory() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
