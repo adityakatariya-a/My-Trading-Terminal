@@ -7,7 +7,7 @@ Alembic + JWT).
 
 ## Deployment Link
 
-ideavo-project-cmx1tx9ou0hrko207tog.vercel.app
+https://ideavo-project-cmx1tx9ou0hrko207tog.vercel.app/
 
 you can preview this with the help of the above link
 
