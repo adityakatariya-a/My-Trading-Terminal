@@ -5,6 +5,12 @@ implemented: the verified market-data engine, the design documents, the
 frontend, and the authenticated backend domain layer (PostgreSQL + SQLAlchemy +
 Alembic + JWT).
 
+## Deployment Link
+
+ideavo-project-cmx1tx9ou0hrko207tog.vercel.app
+
+you can preview this with the help of the above link
+
 ## Backend structure (phase 3)
 
 ```
